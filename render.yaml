@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: muhammadamin-tingla-bot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_NAME
+        value: Muhammadamin
+      - key: PORT
+        value: "10000"
