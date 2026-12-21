@@ -94,7 +94,7 @@ async def _run_search(message, context: Context, query: str) -> None:
     )
     try:
         search_result = await music.search(cleaned_query, config.JAMENDO_CLIENT_ID)
-    except (aiohttp.ClientError, TimeoutError, ValueError):
+    except (aiohttp.ClientError, TimeoutError, TypeError, ValueError):
         logger.exception("Music search provider failed for query %r", cleaned_query)
         await status.edit_text(texts.SEARCH_ERROR, parse_mode=ParseMode.HTML)
         return
