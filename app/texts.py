@@ -24,7 +24,7 @@ START = """🌟 Assalomu alaykum, <b>{name}</b>!
 
 Boshlash uchun nomini yuboring 👇"""
 
-HELP = """<b>🛠 Tingla’dan foydalanish</b>
+HELP = """<b>🛠 Winter Music’dan foydalanish</b>
 
 🔎 Qo‘shiq nomi yoki ijrochini yuboring.
 🎵 Chiqqan natijalardan kerakli trekni bosing.
