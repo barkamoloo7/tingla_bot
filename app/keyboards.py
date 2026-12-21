@@ -20,7 +20,7 @@ def main(bot_username: str | None) -> InlineKeyboardMarkup:
         share_url = "https://t.me/share/url?" + urlencode(
             {
                 "url": f"https://t.me/{bot_username}",
-                "text": "Tingla — qo‘shiq qidirish boti 🎵",
+                "text": "❄️ Winter Music — qo‘shiq qidirish boti 🎶",
             }
         )
         rows.append([InlineKeyboardButton("📨 Do‘stlarga ulashish", url=share_url)])
