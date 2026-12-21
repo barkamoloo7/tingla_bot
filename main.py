@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Telegram music discovery bot with a Render health-check endpoint."""
+"""Winter Music entry point with a Render health-check endpoint."""
 from __future__ import annotations
 
 import logging
 import time
 
 from aiohttp import web
-from telegram import Update
+from telegram import BotCommand, Update
 from telegram.ext import ApplicationBuilder
 
 from app import config, handlers
@@ -16,7 +16,7 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logging.getLogger("httpx").setLevel(logging.WARNING)
-logger = logging.getLogger("tingla")
+logger = logging.getLogger("winter_music")
 
 BOT_USERNAME: str | None = None
 
@@ -38,6 +38,22 @@ async def post_init(application) -> None:
 
     bot = await application.bot.get_me()
     BOT_USERNAME = bot.username
+    await application.bot.set_my_commands(
+        [
+            BotCommand("start", "❄️ Winter Music’ni boshlash"),
+            BotCommand("search", "🔎 Qo‘shiq qidirish"),
+            BotCommand("help", "💡 Yordam"),
+            BotCommand("info", "👑 Bot va egasi haqida"),
+        ]
+    )
+    await application.bot.set_my_short_description(
+        f"❄️ Musiqa qidiruvi 🎶 · Egasi: {config.OWNER_NAME}"
+    )
+    await application.bot.set_my_description(
+        f"❄️ {config.BOT_NAME} — qo‘shiq va ijrochi qidiruvi.\n"
+        "🎧 Rasmiy preview va tinglash havolalari.\n"
+        f"👑 Egasi: {config.OWNER_NAME}"
+    )
 
     web_app = web.Application()
     web_app.router.add_get("/", health)
