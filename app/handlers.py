@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import aiohttp
 from telegram import Update
@@ -21,6 +22,7 @@ from . import config, keyboards, music, texts
 logger = logging.getLogger(__name__)
 cache = music.ResultCache()
 Context = ContextTypes.DEFAULT_TYPE
+START_IMAGE = Path(__file__).resolve().parent.parent / "assets" / "winter_music.png"
 
 
 async def _reply(message, text: str, reply_markup=None):
@@ -36,16 +38,24 @@ async def cmd_start(update: Update, context: Context) -> None:
         return
     user = update.effective_user
     name = texts.esc(user.first_name if user else "do‘stim")
-    await _reply(
-        update.message,
-        texts.START.format(
-            name=name,
-            bot_name=texts.esc(config.BOT_NAME),
-            owner=texts.esc(config.OWNER_NAME),
-            catalog=texts.catalog_name(),
-        ),
-        keyboards.main(context.bot.username),
+    caption = texts.START.format(
+        name=name,
+        bot_name=texts.esc(config.BOT_NAME),
+        owner=texts.esc(config.OWNER_NAME),
+        catalog=texts.catalog_name(),
     )
+    markup = keyboards.main(context.bot.username)
+    try:
+        with START_IMAGE.open("rb") as image:
+            await update.message.reply_photo(
+                photo=image,
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup,
+            )
+    except (OSError, TelegramError):
+        logger.exception("Winter Music welcome image could not be sent")
+        await _reply(update.message, caption, markup)
 
 
 async def cmd_help(update: Update, context: Context) -> None:
