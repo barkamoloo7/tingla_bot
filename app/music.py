@@ -1,14 +1,17 @@
-"""Search iTunes song metadata and retain short-lived callback results."""
+"""Search iTunes and Jamendo catalogs and cache short-lived callback results."""
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+JAMENDO_TRACKS_URL = "https://api.jamendo.com/v3.0/tracks/"
 SEARCH_LIMIT = 10
 SEARCH_TIMEOUT_SECONDS = 12
 
@@ -23,6 +26,8 @@ class Track:
     preview_url: str | None
     track_url: str | None
     duration_ms: int | None
+    provider: str = "iTunes"
+    license_url: str | None = None
 
     @property
     def short_title(self) -> str:
@@ -38,10 +43,26 @@ class Track:
         return f"{minutes}:{seconds:02d}"
 
 
+@dataclass(frozen=True, slots=True)
+class SearchResponse:
+    tracks: list[Track]
+    jamendo_configured: bool
+    jamendo_available: bool
+
+
 def _https_url(value: Any) -> str | None:
     if not isinstance(value, str) or not value.startswith("https://"):
         return None
     return value
+
+
+def _jamendo_license_url(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    parts = urlsplit(value)
+    if parts.scheme not in {"http", "https"} or parts.hostname != "creativecommons.org":
+        return None
+    return urlunsplit(("https", parts.netloc, parts.path, parts.query, parts.fragment))
 
 
 def parse_tracks(payload: dict[str, Any]) -> list[Track]:
@@ -87,25 +108,148 @@ def parse_tracks(payload: dict[str, Any]) -> list[Track]:
     return tracks
 
 
-async def search(query: str) -> list[Track]:
-    cleaned_query = query.strip()[:120]
-    if not cleaned_query:
-        return []
-
+async def _get_json(url: str, params: dict[str, str]) -> dict[str, Any]:
     timeout = aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_SECONDS)
-    params = {
-        "term": cleaned_query,
-        "entity": "song",
-        "limit": str(SEARCH_LIMIT),
-        "country": "UZ",
-    }
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(ITUNES_SEARCH_URL, params=params) as response:
+        async with session.get(url, params=params) as response:
             response.raise_for_status()
             payload = await response.json(content_type=None)
     if not isinstance(payload, dict):
-        raise ValueError("iTunes API returned an unexpected response")
+        raise ValueError("Music provider returned an unexpected response")
+    return payload
+
+
+async def _search_itunes(query: str) -> list[Track]:
+    payload = await _get_json(
+        ITUNES_SEARCH_URL,
+        {
+            "term": query,
+            "entity": "song",
+            "limit": str(SEARCH_LIMIT),
+            "country": "UZ",
+        },
+    )
     return parse_tracks(payload)
+
+
+def parse_jamendo_tracks(payload: dict[str, Any]) -> list[Track]:
+    """Parse Jamendo results, keeping their required provider and license links."""
+    headers = payload.get("headers")
+    if isinstance(headers, dict) and headers.get("status") != "success":
+        message = headers.get("error_message") or "Jamendo API request failed"
+        raise ValueError(str(message))
+
+    entries = payload.get("results")
+    if not isinstance(entries, list):
+        return []
+
+    tracks: list[Track] = []
+    seen_ids: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        track_id = entry.get("id")
+        title = entry.get("name")
+        artist = entry.get("artist_name")
+        if not track_id or not isinstance(title, str) or not isinstance(artist, str):
+            continue
+
+        stable_id = str(track_id)
+        if stable_id in seen_ids:
+            continue
+        seen_ids.add(stable_id)
+
+        duration = entry.get("duration")
+        tracks.append(
+            Track(
+                track_id=f"jamendo:{stable_id}",
+                title=title.strip(),
+                artist=artist.strip(),
+                album=str(entry.get("album_name") or ""),
+                artwork_url=_https_url(entry.get("album_image")),
+                preview_url=None,
+                track_url=_https_url(entry.get("shareurl"))
+                or _https_url(entry.get("shorturl")),
+                duration_ms=duration * 1000 if isinstance(duration, int) else None,
+                provider="Jamendo",
+                license_url=_jamendo_license_url(entry.get("license_ccurl")),
+            )
+        )
+        if len(tracks) >= SEARCH_LIMIT:
+            break
+    return tracks
+
+
+async def _search_jamendo(query: str, client_id: str) -> list[Track]:
+    common_params = {
+        "client_id": client_id,
+        "format": "json",
+        "limit": str(SEARCH_LIMIT),
+        "type": "single albumtrack",
+        "include": "licenses",
+        "imagesize": "600",
+    }
+    payloads = await asyncio.gather(
+        _get_json(
+            JAMENDO_TRACKS_URL,
+            {**common_params, "namesearch": query},
+        ),
+        _get_json(
+            JAMENDO_TRACKS_URL,
+            {**common_params, "artist_name": query},
+        ),
+    )
+
+    tracks: list[Track] = []
+    seen_ids: set[str] = set()
+    for payload in payloads:
+        for track in parse_jamendo_tracks(payload):
+            if track.track_id in seen_ids:
+                continue
+            seen_ids.add(track.track_id)
+            tracks.append(track)
+            if len(tracks) >= SEARCH_LIMIT:
+                return tracks
+    return tracks
+
+
+async def search(query: str, jamendo_client_id: str = "") -> SearchResponse:
+    cleaned_query = query.strip()[:120]
+    if not cleaned_query:
+        return SearchResponse([], bool(jamendo_client_id), bool(jamendo_client_id))
+
+    providers = [_search_itunes(cleaned_query)]
+    if jamendo_client_id:
+        providers.append(_search_jamendo(cleaned_query, jamendo_client_id))
+
+    results = await asyncio.gather(*providers, return_exceptions=True)
+    itunes_result = results[0]
+    jamendo_result = results[1] if jamendo_client_id else None
+    errors: list[Exception] = []
+
+    itunes_tracks: list[Track] = []
+    if isinstance(itunes_result, Exception):
+        errors.append(itunes_result)
+    else:
+        itunes_tracks = itunes_result
+
+    jamendo_tracks: list[Track] = []
+    jamendo_available = not jamendo_client_id
+    if isinstance(jamendo_result, Exception):
+        errors.append(jamendo_result)
+    elif jamendo_result is not None:
+        jamendo_tracks = jamendo_result
+        jamendo_available = True
+
+    if not itunes_tracks and not jamendo_tracks and errors:
+        raise errors[0]
+
+    tracks = (itunes_tracks + jamendo_tracks)[:SEARCH_LIMIT]
+    return SearchResponse(
+        tracks=tracks,
+        jamendo_configured=bool(jamendo_client_id),
+        jamendo_available=jamendo_available,
+    )
 
 
 class ResultCache:
