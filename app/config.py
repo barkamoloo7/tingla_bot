@@ -21,8 +21,9 @@ def _load_local_env() -> None:
 _load_local_env()
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+JAMENDO_CLIENT_ID = os.environ.get("JAMENDO_CLIENT_ID", "").strip()
 OWNER_NAME = os.environ.get("OWNER_NAME", "Muhammadamin").strip() or "Muhammadamin"
-BOT_NAME = os.environ.get("BOT_NAME", "Tingla").strip() or "Tingla"
+BOT_NAME = os.environ.get("BOT_NAME", "Winter Music").strip() or "Winter Music"
 PORT = int(os.environ.get("PORT", "10000"))
 BOT_VERSION = "1.0.0"
 START_TIME = time.time()
