@@ -38,14 +38,23 @@ async def cmd_start(update: Update, context: Context) -> None:
     name = texts.esc(user.first_name if user else "do‘stim")
     await _reply(
         update.message,
-        texts.START.format(name=name, bot_name=texts.esc(config.BOT_NAME)),
+        texts.START.format(
+            name=name,
+            bot_name=texts.esc(config.BOT_NAME),
+            owner=texts.esc(config.OWNER_NAME),
+            catalog=texts.catalog_name(),
+        ),
         keyboards.main(context.bot.username),
     )
 
 
 async def cmd_help(update: Update, context: Context) -> None:
     if update.message:
-        await _reply(update.message, texts.HELP, keyboards.main(context.bot.username))
+        await _reply(
+            update.message,
+            texts.HELP.format(owner=texts.esc(config.OWNER_NAME)),
+            keyboards.main(context.bot.username),
+        )
 
 
 async def cmd_info(update: Update, context: Context) -> None:
@@ -74,23 +83,37 @@ async def _run_search(message, context: Context, query: str) -> None:
         texts.SEARCHING.format(query=texts.esc(cleaned_query)),
     )
     try:
-        tracks = await music.search(cleaned_query)
+        search_result = await music.search(cleaned_query, config.JAMENDO_CLIENT_ID)
     except (aiohttp.ClientError, TimeoutError, ValueError):
         logger.exception("Music search provider failed for query %r", cleaned_query)
         await status.edit_text(texts.SEARCH_ERROR, parse_mode=ParseMode.HTML)
         return
 
+    tracks = search_result.tracks
     if not tracks:
+        note = (
+            texts.JAMENDO_UNAVAILABLE
+            if search_result.jamendo_configured and not search_result.jamendo_available
+            else ""
+        )
         await status.edit_text(
-            texts.NO_RESULTS.format(query=texts.esc(cleaned_query)),
+            texts.NO_RESULTS.format(query=texts.esc(cleaned_query)) + note,
             parse_mode=ParseMode.HTML,
             reply_markup=keyboards.main(context.bot.username),
         )
         return
 
     token = cache.put(tracks)
+    note = (
+        texts.JAMENDO_UNAVAILABLE
+        if search_result.jamendo_configured and not search_result.jamendo_available
+        else ""
+    )
     await status.edit_text(
-        texts.RESULTS.format(count=len(tracks)),
+        texts.RESULTS.format(
+            query=texts.esc(cleaned_query),
+            count=len(tracks),
+        ) + note,
         parse_mode=ParseMode.HTML,
         reply_markup=keyboards.results(token, tracks),
     )
@@ -124,7 +147,7 @@ async def on_callback(update: Update, context: Context) -> None:
         if callback.message:
             await context.bot.send_message(
                 callback.message.chat.id,
-                texts.HELP,
+                texts.HELP.format(owner=texts.esc(config.OWNER_NAME)),
                 parse_mode=ParseMode.HTML,
             )
         return
